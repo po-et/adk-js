@@ -1,0 +1,58 @@
+name: Verify stdio MCP pagination after McpToolset refactor
+on:
+  push:
+    branches: ['verify/dec18-pagination-*']
+permissions:
+  contents: read
+jobs:
+  check-pagination:
+    if: github.repository == 'po-et/adk-js'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    env:
+      NODE_OPTIONS: '--max-old-space-size=8192'
+      NPM_CONFIG_AUDIT: 'false'
+      NPM_CONFIG_FUND: 'false'
+      HUSKY: '0'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Select the exact candidate and check both parents
+        run: |
+          git switch --detach HEAD^
+          git rev-parse HEAD HEAD^1 HEAD^2 HEAD^{tree}
+          test "$(git rev-parse HEAD^2)" = "9f978f8ffc23047c05973c0006564e2417c778ea"
+          test "$(git rev-parse HEAD^1)" = "dc3a30b5a949075da4088f0c378df36399cc865b"
+          node --version
+          npm ci --ignore-scripts
+      - name: Demonstrate the three real failures with upstream production code
+        run: |
+          file=core/src/tools/mcp/mcp_toolset.ts
+          git show "HEAD^2:$file" > "$file"
+          trap 'git show "HEAD:$file" > "$file"' EXIT
+          git diff --quiet HEAD^2 -- core/src
+          rc=0
+          ./node_modules/.bin/vitest run --project e2e tests/e2e/tools/mcp/mcp_pagination_e2e_test.ts --reporter=json --outputFile="$RUNNER_TEMP/red.json" || rc=$?
+          node -e 'const r = require(process.env.RUNNER_TEMP+"/red.json"); const failures=r.testResults.flatMap(t=>t.assertionResults).filter(t=>t.status==="failed"); console.log("BASELINE",JSON.stringify(failures.map(t=>[t.title,t.failureMessages[0].slice(0,200)]))); if(failures.length!==3 || failures.some(t=>!t.failureMessages.join(" ").includes("AssertionError"))) process.exit(1)'
+          test "$rc" = 1
+      - name: Verify public stdio behavior and the MCP and toolset regressions
+        run: |
+          git diff --exit-code
+          ./node_modules/.bin/vitest run --project unit:core --project e2e core/test/tools/mcp/ core/test/integrations/agent_registry_mcp_toolset_test.ts core/test/tools/base_toolset_test.ts tests/e2e/tools/mcp/ --reporter=verbose
+      - name: Check changed source and test files
+        run: |
+          ./node_modules/.bin/prettier --check core/src/tools/mcp/mcp_toolset.ts core/test/tools/mcp/mcp_toolset_test.ts tests/e2e/tools/mcp/mcp_pagination_e2e_test.ts
+          ./node_modules/.bin/eslint core/src/tools/mcp/mcp_toolset.ts core/test/tools/mcp/mcp_toolset_test.ts tests/e2e/tools/mcp/mcp_pagination_e2e_test.ts
+          ./node_modules/.bin/secretlint core/src/tools/mcp/mcp_toolset.ts core/test/tools/mcp/mcp_toolset_test.ts tests/e2e/tools/mcp/mcp_pagination_e2e_test.ts tests/e2e/tools/mcp/mcp_pagination_server.mjs
+      - name: Build packages and type check
+        run: |
+          npm run build
+          npm run ts:check
+          npm run ts:check:samples
+          git diff --exit-code
