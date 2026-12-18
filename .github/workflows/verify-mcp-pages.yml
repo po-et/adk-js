@@ -1,0 +1,49 @@
+name: Verify MCP pagination with output schemas and telemetry
+on:
+  push:
+    branches: ['verify/dec18-pagination-*']
+permissions:
+  contents: read
+jobs:
+  check-pagination:
+    if: github.repository == 'po-et/adk-js'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    env:
+      NODE_OPTIONS: '--max-old-space-size=8192'
+      NPM_CONFIG_AUDIT: 'false'
+      NPM_CONFIG_FUND: 'false'
+      HUSKY: '0'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Select the exact candidate and check both parents
+        run: |
+          git switch --detach HEAD^
+          git rev-parse HEAD HEAD^1 HEAD^2 HEAD^{tree}
+          test "$(git rev-parse HEAD^2)" = "4b9b233b5d2d2daeb39cecdffde41be4aa817744"
+          test "$(git rev-parse HEAD^1)" = "34776c2e33cb1606d3263bd31e3fd7781095f8bc"
+          test "$(git rev-parse HEAD^{tree})" = "c650a9d44eed670cfc46d7e36d7542036674fd68"
+          node --version
+          npm ci --ignore-scripts
+      - name: Verify public stdio behavior and the MCP and toolset regressions
+        run: |
+          git diff --exit-code
+          ./node_modules/.bin/vitest run --project unit:core --project e2e core/test/tools/mcp/ core/test/integrations/agent_registry_mcp_toolset_test.ts core/test/tools/base_toolset_test.ts tests/e2e/tools/mcp/ --reporter=verbose
+      - name: Check changed source and test files
+        run: |
+          ./node_modules/.bin/prettier --check core/src/tools/mcp/mcp_toolset.ts core/test/tools/mcp/mcp_toolset_test.ts tests/e2e/tools/mcp/mcp_pagination_e2e_test.ts
+          ./node_modules/.bin/eslint core/src/tools/mcp/mcp_toolset.ts core/test/tools/mcp/mcp_toolset_test.ts tests/e2e/tools/mcp/mcp_pagination_e2e_test.ts
+          ./node_modules/.bin/secretlint core/src/tools/mcp/mcp_toolset.ts core/test/tools/mcp/mcp_toolset_test.ts tests/e2e/tools/mcp/mcp_pagination_e2e_test.ts tests/e2e/tools/mcp/mcp_pagination_server.mjs
+      - name: Build packages and type check
+        run: |
+          npm run build
+          npm run ts:check
+          npm run ts:check:samples
+          git diff --exit-code
